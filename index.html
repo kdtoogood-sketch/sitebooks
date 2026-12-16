@@ -2529,11 +2529,20 @@ function csvBuild(){
   for(const [k,l,,req] of CSV_FIELDS){ if(req&&!CSV.map[k]){ toast('Pick the column for: '+l); return; } }
   try{ localStorage.setItem('sb_csvmap',JSON.stringify({...CSV.map,_dateFmt:CSV.dateFmt,_tdsBefore:CSV.tdsBefore,_entryDate:CSV.useCheckin?'in':'tx'})); }catch(_){}
   const done=new Set(); DB.incomes.concat(DB.expenses).forEach(x=>{ if(!x.deleted)(x.importRows||[]).forEach(k=>done.add(k)); });
+  // Also match by confirmation code + row type: Airbnb renames listings, which changes the row key above,
+  // so the same booking looked new and was imported twice. A booking code already saved = already imported.
+  const doneCT=new Set();
+  DB.incomes.concat(DB.expenses).forEach(x=>{ if(x.deleted) return;
+    (x.importRows||[]).forEach(k=>{ const p=k.split('|'); if(p[2]) doneCT.add(p[2]+'|'+p[1]); });
+    if(x.confCode&&!(x.importRows||[]).length) doneCT.add(String(x.confCode).toLowerCase()+'|*');   // typed-in booking with a code
+  });
   const groups={}; let skippedPayout=0, already=0;
   CSV.rows.forEach((r,idx)=>{
     const type=csvCol(r,'type');
     if(/payout/i.test(type)&&!csvCol(r,'code')){ skippedPayout++; return; }
     const key=csvRowKey(r); if(done.has(key)){ already++; return; }
+    { const c=String(csvCol(r,'code')||'').toLowerCase(), t=String(type||'').toLowerCase();
+      if(c&&(doneCT.has(c+'|'+t)||(doneCT.has(c+'|*')&&/reserv|booking|tax|withh|tds/.test(t)))){ already++; return; } }
     const code=csvCol(r,'code'); const gk=code?('c:'+code.toUpperCase()):('r:'+idx);
     (groups[gk]=groups[gk]||[]).push({r,key,type});
   });
