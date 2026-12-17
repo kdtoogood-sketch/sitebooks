@@ -2451,7 +2451,7 @@ const CSV_FIELDS=[
   ['fee','Service fee (host fee)',/service fee|host fee|commission/i,false],
   ['tds','Tax withheld / TDS',/tds|withh|tax withheld|income tax/i,false]
 ];
-let CSV={rows:[],headers:[],map:{},dateFmt:'auto',tdsBefore:false,fileName:'',listingSite:{},sitePayout:{},useCheckin:true,step:'pick',sel:{}};
+let CSV={rows:[],headers:[],map:{},dateFmt:'auto',tdsBefore:false,fileName:'',listingSite:{},sitePayout:{},listingPayout:{},payAcct:[],useCheckin:true,step:'pick',sel:{}};
 function parseCSV(text){
   const rows=[]; let row=[],f='',q=false;
   text=text.replace(/^﻿/,'');
@@ -2482,7 +2482,7 @@ function csvDate(v,fmt){
   return '';
 }
 function openCsvImport(){
-  CSV={rows:[],headers:[],map:{},dateFmt:'auto',tdsBefore:false,fileName:'',listingSite:{},sitePayout:{},useCheckin:true,step:'pick',sel:{}};
+  CSV={rows:[],headers:[],map:{},dateFmt:'auto',tdsBefore:false,fileName:'',listingSite:{},sitePayout:{},listingPayout:{},payAcct:[],useCheckin:true,step:'pick',sel:{}};
   openModal(`<div class="modal-title">⬆️ Import Airbnb CSV</div>
     <div class="card" style="font-size:12px;line-height:1.7;color:var(--text2)">
       <b>How to get the file</b><br>Airbnb (website) → <b>Menu → Earnings → Transaction history</b> (completed payouts) → <b>Download CSV</b>.<br>
@@ -2536,10 +2536,13 @@ function csvBuild(){
     (x.importRows||[]).forEach(k=>{ const p=k.split('|'); if(p[2]) doneCT.add(p[2]+'|'+p[1]); });
     if(x.confCode&&!(x.importRows||[]).length) doneCT.add(String(x.confCode).toLowerCase()+'|*');   // typed-in booking with a code
   });
-  const groups={}; let skippedPayout=0, already=0;
+  const groups={}; let skippedPayout=0, already=0; const payAcct=[];
   CSV.rows.forEach((r,idx)=>{
     const type=csvCol(r,'type');
-    if(/payout/i.test(type)&&!csvCol(r,'code')){ skippedPayout++; return; }
+    if(/payout/i.test(type)&&!csvCol(r,'code')){ skippedPayout++;
+      const di=CSV.headers.findIndex(h=>/^details$/i.test(h)); const d=di>=0?String(r[di]||'').trim():'';
+      const m=d.match(/transfer to\s+(.+?)(?:\s*\(|$)/i); if(m&&!payAcct.includes(m[1].trim())) payAcct.push(m[1].trim());
+      return; }
     const key=csvRowKey(r); if(done.has(key)){ already++; return; }
     { const c=String(csvCol(r,'code')||'').toLowerCase(), t=String(type||'').toLowerCase();
       if(c&&(doneCT.has(c+'|'+t)||(doneCT.has(c+'|*')&&/reserv|booking|tax|withh|tds/.test(t)))){ already++; return; } }
@@ -2565,21 +2568,27 @@ function csvBuild(){
       gross:Math.round(gross*100)/100,fee:Math.round(fee*100)/100,tds:Math.round(tds*100)/100,net:Math.round(net*100)/100});
   });
   items.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
-  CSV.items=items; CSV.skippedPayout=skippedPayout; CSV.already=already;
+  CSV.items=items; CSV.skippedPayout=skippedPayout; CSV.already=already; CSV.payAcct=payAcct;
   // listing → site: remembered on the site record
   const listings=[...new Set(items.map(i=>i.listing||'(no listing)'))];
   listings.forEach(l=>{ if(CSV.listingSite[l]!==undefined) return; const s=siteList().find(s=>(s.airbnbListings||[]).some(x=>x.toLowerCase()===l.toLowerCase())); CSV.listingSite[l]=s?s.id:''; });
   CSV.sel={}; items.forEach(i=>{ CSV.sel[i.gk]=i.net!==0&&!!i.date; });
   csvRenderPreview();
 }
-function csvSiteChanged(listing,sid){ CSV.listingSite[listing]=sid; const s=siteById(sid); if(s&&!CSV.sitePayout[sid]) CSV.sitePayout[sid]=s.airbnbPayoutPid||''; csvRenderPreview(); }
+function csvSiteChanged(listing,sid){ CSV.listingSite[listing]=sid; delete CSV.listingPayout[listing]; csvRenderPreview(); }
+// who receives the Airbnb payout for a listing — chosen per LISTING (one unit can have two listings paying into different accounts);
+// remembered on the site as airbnbListingPayout{listing:pid}, falling back to the site's old single airbnbPayoutPid
+function _listingPayDefault(l,sid){ const s=siteById(sid); if(!s) return ''; const m=s.airbnbListingPayout||{};
+  const k=Object.keys(m).find(x=>x.toLowerCase()===String(l).toLowerCase()); return k?m[k]:(s.airbnbPayoutPid||''); }
 function csvRenderPreview(){
   const sites=siteList(); const items=CSV.items||[];
   const listings=[...new Set(items.map(i=>i.listing||'(no listing)'))];
   const usedSites=[...new Set(listings.map(l=>CSV.listingSite[l]).filter(Boolean))];
-  usedSites.forEach(sid=>{ if(CSV.sitePayout[sid]===undefined){ const s=siteById(sid); CSV.sitePayout[sid]=s.airbnbPayoutPid||''; } });
+  const usedListings=listings.filter(l=>CSV.listingSite[l]);
+  usedListings.forEach(l=>{ if(CSV.listingPayout[l]===undefined) CSV.listingPayout[l]=_listingPayDefault(l,CSV.listingSite[l]); });
   const mapH=listings.map(l=>`<div class="split-row"><span class="split-name" style="font-size:12px">${esc(l)}</span><select class="form-select" style="flex:1.2;padding:8px;font-size:12px" onchange="csvSiteChanged(${esc(JSON.stringify(l))},this.value)"><option value="">— skip —</option>${sites.map(s=>`<option value="${s.id}" ${CSV.listingSite[l]===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select></div>`).join('');
-  const payH=usedSites.map(sid=>{ const s=siteById(sid); return `<div class="split-row"><span class="split-name" style="font-size:12px">${esc(s.name)}</span><select class="form-select" style="flex:1.2;padding:8px;font-size:12px" onchange="CSV.sitePayout['${sid}']=this.value;csvRenderPreview()"><option value="">— choose partner —</option>${(s.partners||[]).map(p=>`<option value="${p.pid}" ${CSV.sitePayout[sid]===p.pid?'selected':''}>${esc(pname(p.pid))}</option>`).join('')}</select></div>`; }).join('');
+  const payH=usedListings.map(l=>{ const sid=CSV.listingSite[l], s=siteById(sid); return `<div class="split-row"><span class="split-name" style="font-size:12px">${esc(l)}<div class="muted">→ ${esc(s.name)}</div></span><select class="form-select" style="flex:1.2;padding:8px;font-size:12px" onchange="CSV.listingPayout[${esc(JSON.stringify(l))}]=this.value;csvRenderPreview()"><option value="">— choose partner —</option>${(s.partners||[]).map(p=>`<option value="${p.pid}" ${CSV.listingPayout[l]===p.pid?'selected':''}>${esc(pname(p.pid))}</option>`).join('')}</select></div>`; }).join('');
+  const acctH=(CSV.payAcct||[]).length?`<div class="muted" style="margin:-2px 0 6px">This file's payouts went to: <b>${(CSV.payAcct||[]).map(esc).join(', ')}</b> — pick the partner who owns that account.</div>`:'';
   let tg=0,tf=0,tt=0,tn=0,n=0;
   const rowsH=items.map(i=>{
     const sid=CSV.listingSite[i.listing||'(no listing)']; const ok=!!sid&&!!i.date&&i.net!==0; const on=ok&&CSV.sel[i.gk];
@@ -2591,7 +2600,7 @@ function csvRenderPreview(){
   openModal(`<div class="modal-title">⬆️ Import — preview</div>
     <div class="muted" style="margin-bottom:8px">${items.length} booking${items.length!==1?'s':''} found${CSV.already?' · '+CSV.already+' row(s) already imported, skipped':''}${CSV.skippedPayout?' · '+CSV.skippedPayout+' payout transfer row(s) skipped':''}</div>
     <div class="form-label">Which site is each listing?</div>${mapH}
-    ${usedSites.length?`<div class="form-label" style="margin-top:10px">Airbnb pays out to (received by)</div>${payH}`:''}
+    ${usedListings.length?`<div class="form-label" style="margin-top:10px">Airbnb pays out to (received by) — per listing</div>${acctH}${payH}`:''}
     <div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th></th><th>Date</th><th>Guest</th><th>Gross</th><th>Fee</th><th>TDS</th><th>Net</th></tr></thead><tbody>${rowsH||'<tr><td colspan="7">Nothing new to import.</td></tr>'}</tbody></table></div>
     <div class="card" style="background:var(--card2)"><div class="kv"><span>Selected</span><b>${n}</b></div><div class="kv"><span>Guest paid / gross</span><b>${inr(toPaise(tg))}</b></div><div class="kv"><span>Airbnb fees</span><b class="r">−${inr(toPaise(tf))}</b></div><div class="kv"><span>TDS</span><b class="r">−${inr(toPaise(tt))}</b></div><div class="kv total"><span>Net in hand</span><b class="g">${inr(toPaise(tn))}</b></div></div>
     <button class="submit-btn" onclick="csvImport()">Import ${n} entr${n===1?'y':'ies'}</button><button class="cancel-btn" onclick="csvRenderMap()">← Back to columns</button>`);
@@ -2600,17 +2609,19 @@ function csvImport(){
   const items=(CSV.items||[]).filter(i=>{ const sid=CSV.listingSite[i.listing||'(no listing)']; return sid&&i.date&&i.net!==0&&CSV.sel[i.gk]; });
   if(!items.length){ toast('Nothing selected'); return; }
   const usedSites=[...new Set(items.map(i=>CSV.listingSite[i.listing||'(no listing)']))];
-  for(const sid of usedSites){ if(!CSV.sitePayout[sid]){ toast('Choose who receives Airbnb payouts for '+siteById(sid).name); return; } }
+  const usedL=[...new Set(items.map(i=>i.listing||'(no listing)'))];
+  for(const l of usedL){ if(!CSV.listingPayout[l]){ toast('Choose who receives Airbnb payouts for '+l); return; } }
   // remember listing names + payout partner on each site
   const bySite={}; Object.entries(CSV.listingSite).forEach(([l,sid])=>{ if(sid&&l!=='(no listing)') (bySite[sid]=bySite[sid]||[]).push(l); });
   usedSites.concat(Object.keys(bySite)).forEach(sid=>{ const s=siteById(sid); if(!s) return;
     const names=[...new Set([...(s.airbnbListings||[]),...(bySite[sid]||[])])];
-    const pay=CSV.sitePayout[sid]||s.airbnbPayoutPid||'';
-    if(JSON.stringify(names)!==JSON.stringify(s.airbnbListings||[])||pay!==(s.airbnbPayoutPid||'')) saveRecord('sites',{...s,airbnbListings:names,airbnbPayoutPid:pay},ME.name);
+    const lp={...(s.airbnbListingPayout||{})}; usedL.forEach(l=>{ if(CSV.listingSite[l]===sid&&CSV.listingPayout[l]&&l!=='(no listing)') lp[l]=CSV.listingPayout[l]; });
+    const pay=s.airbnbPayoutPid||Object.values(lp)[0]||'';
+    if(JSON.stringify(names)!==JSON.stringify(s.airbnbListings||[])||JSON.stringify(lp)!==JSON.stringify(s.airbnbListingPayout||{})||pay!==(s.airbnbPayoutPid||'')) saveRecord('sites',{...s,airbnbListings:names,airbnbListingPayout:lp,airbnbPayoutPid:pay},ME.name);
   });
   let ni=0,ne=0,sum=0;
   items.forEach(i=>{
-    const sid=CSV.listingSite[i.listing||'(no listing)']; const s=siteById(sid); const pid=CSV.sitePayout[sid];
+    const sid=CSV.listingSite[i.listing||'(no listing)']; const s=siteById(sid); const pid=CSV.listingPayout[i.listing||'(no listing)'];
     const note=[i.guest,i.nights?i.nights+' night'+(i.nights>1?'s':''):'',i.code].filter(Boolean).join(' · ')||(i.type||'Airbnb');
     if(i.net>0){
       saveRecord('incomes',{id:uid(),siteId:sid,date:i.date,amount:i.net,kind:'booking',source:'Airbnb',receivedBy:[{pid,amount:i.net}],note,
