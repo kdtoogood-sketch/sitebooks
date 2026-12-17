@@ -787,6 +787,17 @@ function overallForRange(from,to){
   sites.forEach(s=>{eb[s.id]=expensesOf(s.id);ib[s.id]=incomesOf(s.id);sb[s.id]=settlementsOf(s.id);});
   return computeOverall(sites,eb,ib,sb,{from,to});
 }
+// Past month picked on Home → who owed whom at that month's end (history only, no payment buttons;
+// the "today" card above stays the one to settle from)
+function monthEndBalanceHTML(m){
+  if(!m||m>=monthStr()) return '';
+  const [y,mo]=m.split('-').map(Number), end=m+'-'+String(new Date(y,mo,0).getDate()).padStart(2,'0');
+  const r=overallForRange('',end);
+  const body=r.transfers.length
+    ? r.transfers.map(t=>`<div class="tr-row"><span><b>${esc(pname(t.from))}</b> owed <b>${esc(pname(t.to))}</b></span><span class="amt">${inr(t.amount)}</span></div>`).join('')
+    : `<div style="text-align:center;color:var(--green);font-weight:700">✅ Everyone was settled up</div>`;
+  return `<div class="sec-hdr">Balance at end of ${monthLabel(m)} · for reference</div><div class="card" style="background:var(--card2)">${body}<div class="muted" style="margin-top:6px">History only — counts every entry dated up to ${fmtDate(end)}. Settle from the "today" card above.</div></div>`;
+}
 function viewHome(){
   const sites=siteList();
   if(!sites.length) return `<div class="empty"><div class="emo">🏠</div><p>No sites yet.<br>Add your first rented property to start tracking.</p><button class="submit-btn" style="max-width:220px;margin:14px auto 0" onclick="openAddSite()">+ Add Site</button></div>`;
@@ -801,10 +812,11 @@ function viewHome(){
   </div>`+monthBarHTML(m,'homeSetMonth',true);
   // who owes whom overall
   if(all.transfers.length){
-    h+=`<div class="sec-hdr">Pending settlement · all sites</div><div class="card">`+all.transfers.map(t=>`<div class="tr-row"><span><b>${esc(pname(t.from))}</b> pays <b>${esc(pname(t.to))}</b></span><span class="amt">${inr(t.amount)}</span></div><div style="text-align:right;margin:-4px 0 8px"><button class="mini-btn edit" onclick="openGlobalSettle('${t.from}','${t.to}')">🤝 Record payment</button></div>`).join('')+`</div>`;
+    h+=`<div class="sec-hdr">Pending settlement · today · all sites</div><div class="card">`+all.transfers.map(t=>`<div class="tr-row"><span><b>${esc(pname(t.from))}</b> pays <b>${esc(pname(t.to))}</b></span><span class="amt">${inr(t.amount)}</span></div><div style="text-align:right;margin:-4px 0 8px"><button class="mini-btn edit" onclick="openGlobalSettle('${t.from}','${t.to}')">🤝 Record payment</button></div>`).join('')+`</div>`;
   } else if(sites.some(s=>expensesOf(s.id).length||incomesOf(s.id).length)){
     h+=`<div class="card" style="text-align:center;color:var(--green);font-weight:700">✅ Everyone is settled up</div>`;
   }
+  h+=monthEndBalanceHTML(m);
   h=backupNudgeHTML()+plHomeStrip()+h;
   h+=`<div class="qa-row"><button class="qa-exp" onclick="quickAdd('exp')">＋ Expense</button><button class="qa-inc" onclick="quickAdd('inc')">＋ Income</button><button class="qa-bk" onclick="quickBooking()">＋ Booking</button></div>`+pendingBookingsCardHTML();
   h+=`<button class="cancel-btn" style="margin:0 0 4px;background:var(--bluebg);color:var(--blue);border-color:var(--blue)" onclick="openCsvImport()">⬆️ Import Airbnb CSV</button>`;
